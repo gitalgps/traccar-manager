@@ -43,6 +43,10 @@ class _MainScreenState extends State<MainScreen> {
   late String _initialUrl;
   bool _settingsReady = false;
   bool _controllerReady = false;
+  bool _pushSyncRunning = false;
+  bool _pushSyncPending = false;
+  bool _pushLoggedIn = false;
+  StreamSubscription<String>? _pushTokenSubscription;
 
   @override
   void initState() {
@@ -96,6 +100,7 @@ class _MainScreenState extends State<MainScreen> {
   @override
   void dispose() {
     _appLinksSubscription?.cancel();
+    _pushTokenSubscription?.cancel();
     super.dispose();
   }
 
@@ -176,9 +181,14 @@ class _MainScreenState extends State<MainScreen> {
     });
     await _messaging.requestPermission();
     await _authenticated.future.timeout(const Duration(seconds: 30), onTimeout: () {});
-    _messaging.onTokenRefresh.listen((newToken) {
-      _controller?.evaluateJavascript(source: "updateNotificationToken?.('$newToken')");
+    _pushTokenSubscription = _messaging.onTokenRefresh.listen((newToken) {
+      if (Platform.isIOS) {
+        if (_pushLoggedIn) unawaited(_syncIosPushToken());
+      } else {
+        _controller?.evaluateJavascript(source: 'window.updateNotificationToken?.(${jsonEncode(newToken)})');
+      }
     });
+    if (Platform.isIOS && _pushLoggedIn) unawaited(_syncIosPushToken());
     FirebaseMessaging.onMessage.listen((RemoteMessage message) {
       final notification = message.notification;
       if (notification != null) {
@@ -188,12 +198,63 @@ class _MainScreenState extends State<MainScreen> {
     });
   }
 
+  Future<void> _syncIosPushToken() async {
+    if (!mounted || !_pushLoggedIn) return;
+    if (_pushSyncRunning) {
+      _pushSyncPending = true;
+      return;
+    }
+    _pushSyncRunning = true;
+    try {
+      final settings = await _messaging.requestPermission();
+      if (settings.authorizationStatus == AuthorizationStatus.denied) return;
+      for (var attempt = 0; attempt < 20 && mounted && _pushLoggedIn; attempt++) {
+        try {
+          final apnsToken = await _messaging.getAPNSToken();
+          if (apnsToken != null) {
+            final token = await _messaging.getToken();
+            if (token != null && mounted && _pushLoggedIn) {
+              final result = await _controller?.evaluateJavascript(source:
+                  'typeof window.updateNotificationToken === "function" ? (window.updateNotificationToken(${jsonEncode(token)}), true) : false');
+              if (result == true) {
+                developer.log('iOS push token handed to web interface');
+                return;
+              }
+            }
+          }
+        } catch (e) {
+          developer.log('iOS push registration attempt failed: ${e.runtimeType}');
+        }
+        await Future<void>.delayed(const Duration(seconds: 3));
+      }
+      developer.log('iOS push registration timed out');
+      if (mounted && _pushLoggedIn) {
+        messengerKey.currentState?.showSnackBar(
+          const SnackBar(content: Text('Push notification registration failed. Please sign in again to retry.')),
+        );
+      }
+    } catch (e) {
+      developer.log('iOS push permission request failed: ${e.runtimeType}');
+    } finally {
+      _pushSyncRunning = false;
+      if (_pushSyncPending) {
+        _pushSyncPending = false;
+        if (mounted && _pushLoggedIn) unawaited(_syncIosPushToken());
+      }
+    }
+  }
+
   void _handleWebMessage(String message) async {
     final List<String> parts = message.split('|');
     switch (parts[0]) {
       case 'login':
         if (parts.length > 1) {
           await _loginTokenStore.save(parts[1]);
+        }
+        if (Platform.isIOS) {
+          _pushLoggedIn = true;
+          unawaited(_syncIosPushToken());
+          break;
         }
         try {
           final notificationToken = await _messaging.getToken();
@@ -210,7 +271,12 @@ class _MainScreenState extends State<MainScreen> {
         }
       case 'authenticated':
         if (!_authenticated.isCompleted) _authenticated.complete();
+        if (Platform.isIOS) {
+          _pushLoggedIn = true;
+          unawaited(_syncIosPushToken());
+        }
       case 'logout':
+        _pushLoggedIn = false;
         await _loginTokenStore.delete();
       case 'download':
         try {
@@ -219,6 +285,7 @@ class _MainScreenState extends State<MainScreen> {
           developer.log('Failed to save downloaded file', error: e);
         }
       case 'server':
+        _pushLoggedIn = false;
         final url = parts[1];
         await _loginTokenStore.delete();
         await _preferences.setString(_urlKey, url);
