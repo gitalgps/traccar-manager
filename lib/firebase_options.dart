@@ -59,14 +59,12 @@ class DefaultFirebaseOptions {
   );
 
   static const FirebaseOptions ios = FirebaseOptions(
-    apiKey: 'AIzaSyCa-dBF6DlD3CtKODjgrpoUjEwESsMttj8',
-    appId: '1:847296525014:ios:a9ee9ddfdb62f027',
-    messagingSenderId: '847296525014',
-    projectId: 'traccar-manager-app',
-    databaseURL: 'https://traccar-manager-app.firebaseio.com',
-    storageBucket: 'traccar-manager-app.appspot.com',
-    iosClientId: '847296525014-8d6vg8a08lfk1mp8j6mbgv96gq3n7cob.apps.googleusercontent.com',
-    iosBundleId: 'org.traccar.TraccarManager',
+    apiKey: 'AIzaSyC4Wd_n-EB_s9cQck1ee3vlChfk_-tzBec',
+    appId: '1:265281551188:ios:4db6721cacb456edde66c1',
+    messagingSenderId: '265281551188',
+    projectId: 'gital-reefer',
+    storageBucket: 'gital-reefer.firebasestorage.app',
+    iosBundleId: 'com.gital300',
   );
 
 }
